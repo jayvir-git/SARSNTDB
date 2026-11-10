@@ -715,8 +715,30 @@
     target.insertBefore(btn, target.firstChild);
   }
 
+  // Widen the window so a primer that crosses either edge is drawn whole; clipped, it showed as a bare
+  // arrowhead with no stem (Jim, Zoom 2026-11-10 00:07:34, junction 1671).
+  function widenToWholePrimers(windowRange, all, selected) {
+    var codes = {};
+    selected.forEach(function (scheme) { codes[String(scheme.code)] = true; });
+    var start = windowRange.start;
+    var end = windowRange.end;
+    all.forEach(function (primer) {
+      if (!codes[String(primer.scheme_code)]) {
+        return;
+      }
+      var a = Math.min(Number(primer.coord_start), Number(primer.coord_end));
+      var b = Math.max(Number(primer.coord_start), Number(primer.coord_end));
+      if (!isFinite(a) || !isFinite(b) || b < windowRange.start || a > windowRange.end) {
+        return;
+      }
+      start = Math.min(start, a);
+      end = Math.max(end, b);
+    });
+    return { start: Math.max(1, start), end: Math.min(GENOME_TOTAL, end), breakpoint: windowRange.breakpoint };
+  }
+
   function renderBreakpointPanel(container, entry, breakpointKind, breakpoint, all, selected) {
-    var windowRange = breakpointWindow(breakpoint);
+    var windowRange = widenToWholePrimers(breakpointWindow(breakpoint), all, selected);
     var panel = document.createElement('div');
     panel.className = 'tsg-breakpoint-panel tsg-breakpoint-' + breakpointKind;
 
