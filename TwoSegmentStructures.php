@@ -57,6 +57,25 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
             $rows[] = $row;
         }
         $result->free();
+        // Coord 1 / Coord 2 = start of the left / right copy of the repeat, from Jim's "_repeats_6bp" tables
+        // (2026-11-11 2:43 PM, D-94). They replace the From / To columns; the table may be absent (no values shown).
+        $repeatCoords = [];
+        $rres = @$con->query('SELECT junction_kind, coord_left, coord_right, coord1, coord2, repeat_seq FROM two_segment_repeat');
+        if ($rres) {
+            while ($rr = $rres->fetch_assoc()) {
+                $repeatCoords[$rr['junction_kind'] . ':' . (int) $rr['coord_left'] . ':' . (int) $rr['coord_right']] = $rr;
+            }
+            $rres->free();
+        }
+        foreach ($rows as &$row) {
+            $key = $row['junction_kind'] . ':' . (int) $row['coord_left'] . ':' . (int) $row['coord_right'];
+            $row['coord1'] = isset($repeatCoords[$key]) ? (int) $repeatCoords[$key]['coord1'] : null;
+            $row['coord2'] = isset($repeatCoords[$key]) ? (int) $repeatCoords[$key]['coord2'] : null;
+            if (isset($repeatCoords[$key]) && ($row['repeat_seq'] === null || $row['repeat_seq'] === '')) {
+                $row['repeat_seq'] = tsg_repeat_for_display($repeatCoords[$key]['repeat_seq']);
+            }
+        }
+        unset($row);
     } else {
         $dbError = $con->error;
     }
@@ -233,11 +252,13 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
                         <th>Subtype</th>
                         <th>Name</th>
                         <th>Size</th>
-                        <th>from</th>
                         <th>left</th>
                         <th>right</th>
-                        <th>to</th>
                         <th>repeat</th>
+                        <th title="Start of the left copy of the repeat">Coord 1</th>
+                        <th title="Start of the right copy of the repeat">Coord 2</th>
+                        <th title="Coord 1 minus left">Diff 1</th>
+                        <th title="Coord 2 minus (right + 1)">Diff 2</th>
                         <th>link</th>
                     </tr>
                 </thead>
@@ -250,12 +271,18 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
                         <td><?php echo htmlspecialchars($row['subtype'], ENT_QUOTES, 'UTF-8'); ?></td>
                         <td><?php echo htmlspecialchars($row['name'], ENT_QUOTES, 'UTF-8'); ?></td>
                         <td class="text-right"><?php echo (int) $row['coord_right'] - (int) $row['coord_left'] + 1; ?></td>
-                        <td class="text-right"><?php echo (int) $row['coord_from']; ?></td>
                         <td class="text-right"><?php echo (int) $row['coord_left']; ?></td>
                         <td class="text-right"><?php echo (int) $row['coord_right']; ?></td>
-                        <td class="text-right"><?php echo (int) $row['coord_to']; ?></td>
                         <td class="tsg-mono"><?php echo $row['repeat_seq'] !== null && $row['repeat_seq'] !== ''
                             ? htmlspecialchars($row['repeat_seq'], ENT_QUOTES, 'UTF-8') : '—'; ?></td>
+                        <?php if ($row['coord1'] !== null) : ?>
+                        <td class="text-right"><?php echo $row['coord1']; ?></td>
+                        <td class="text-right"><?php echo $row['coord2']; ?></td>
+                        <td class="text-right"><?php echo $row['coord1'] - (int) $row['coord_left']; ?></td>
+                        <td class="text-right"><?php echo $row['coord2'] - (int) $row['coord_right'] - 1; ?></td>
+                        <?php else : ?>
+                        <td class="text-right">—</td><td class="text-right">—</td><td class="text-right">—</td><td class="text-right">—</td>
+                        <?php endif; ?>
                         <td class="tsg-mono"><?php
                             if ($row['link_url'] !== null && $row['link_url'] !== '') {
                                 $lu = (string) $row['link_url'];

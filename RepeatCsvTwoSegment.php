@@ -1,7 +1,14 @@
 <?php
 /**
  * Jim Kelley's table of 30 NJ junctions (NJ-table-small.csv), one row each.
+ *
+ * Hidden, not deleted (Jim 2026-11-11 2:43 PM: "It doesn't seem to have any purpose"; D-94): the menu link is gone and
+ * the page sends visitors to the Two-segment page. Add ?show=1 to see it.
  */
+if (!(isset($_GET['show']) && (string) $_GET['show'] === '1')) {
+    header('Location: TwoSegmentStructures.php', true, 302);
+    exit;
+}
 require_once __DIR__ . '/connection.php';
 require_once __DIR__ . '/two_segment_helpers.php';
 

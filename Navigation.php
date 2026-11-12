@@ -75,7 +75,7 @@
                           <li><a href="motifvisualizer.php"> Repeats </a></li>
                           <li><a href="TwoSegmentStructures.php"> 2-segment (sgRNA) </a></li>
                           <li><a href="JunctionGroupQuery.php"> Junction groups </a></li>
-                          <li><a href="RepeatCsvTwoSegment.php"> CSV repeats vs 2-segment </a></li>
+                          <?php /* CSV repeats vs 2-segment (RepeatCsvTwoSegment.php) hidden, not deleted: Jim 2026-11-11 2:43 PM, D-94. */ ?>
                         </ul>
                     </li>
                     <li class="<?php if(basename($_SERVER['PHP_SELF'])=="reference.php"){ echo "active"; } else { echo ""; } ?>">
