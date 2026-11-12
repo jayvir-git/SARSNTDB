@@ -136,6 +136,10 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
         .tsg-kind-head { margin: 14px 0 0 0; font-weight: bold; }
         table.sortable thead th { cursor: pointer; }
         .tsg-table { font-size: 12px; }
+        /* Same column widths in all three tables (Jim 2026-11-12, D-95); the link column was dropped then too. */
+        table.tsg-table { table-layout: fixed; width: 100%; }
+        .tsg-table-wrap { overflow-y: scroll; }
+        .tsg-table td { overflow-wrap: anywhere; }
         .tsg-table td, .tsg-table th { vertical-align: middle !important; }
         .tsg-mono { font-family: Consolas, monospace; font-size: 11px; }
     </style>
@@ -148,7 +152,7 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
     <div class="panel-body">
         <p style="font-size:13px; max-width:900px;">
             Select entries that have two genome segments separated by a gap (conceptual fields:
-            <code>from</code>, <code>left</code>, <code>right</code>, <code>to</code>, <code>repeat</code>, <code>link</code> reserved).
+            <code>from</code>, <code>left</code>, <code>right</code>, <code>to</code>, <code>repeat</code>).
             The first implemented subtype is <strong>sgRNA</strong>; additional subtypes can use the same table and UI.
             For group / variant / primer percents on junction 5249–23191, open
             <a href="JunctionGroupQuery.php?left=5249&amp;right=23191">Junction groups</a>.
@@ -246,9 +250,14 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
         <p class="tsg-kind-head"><?php echo htmlspecialchars($tsgTitle, ENT_QUOTES, 'UTF-8'); ?> (<?php echo count($kindRows); ?>)</p>
         <div class="tsg-table-wrap">
             <table class="table table-bordered table-striped tsg-table sortable">
+                <colgroup>
+                    <col style="width:4%;" /><col style="width:7%;" /><col style="width:23%;" /><col style="width:6%;" />
+                    <col style="width:7%;" /><col style="width:7%;" /><col style="width:14%;" /><col style="width:8%;" />
+                    <col style="width:8%;" /><col style="width:8%;" /><col style="width:8%;" />
+                </colgroup>
                 <thead>
                     <tr class="darkheader">
-                        <th style="width:36px;">Sel.</th>
+                        <th>Sel.</th>
                         <th>Subtype</th>
                         <th>Name</th>
                         <th>Size</th>
@@ -259,7 +268,6 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
                         <th title="Start of the right copy of the repeat">Coord 2</th>
                         <th title="Coord 1 minus left">Diff 1</th>
                         <th title="Coord 2 minus (right + 1)">Diff 2</th>
-                        <th>link</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -283,19 +291,6 @@ if (isset($con) && $con instanceof mysqli && !$con->connect_errno) {
                         <?php else : ?>
                         <td class="text-right">—</td><td class="text-right">—</td><td class="text-right">—</td><td class="text-right">—</td>
                         <?php endif; ?>
-                        <td class="tsg-mono"><?php
-                            if ($row['link_url'] !== null && $row['link_url'] !== '') {
-                                $lu = (string) $row['link_url'];
-                                $safe = htmlspecialchars($lu, ENT_QUOTES, 'UTF-8');
-                                if (preg_match('/^[A-Za-z0-9_.:\\/?=&%-]+$/', $lu) && strpos($lu, '://') === false) {
-                                    echo '<a href="' . $safe . '">' . $safe . '</a>';
-                                } else {
-                                    echo $safe;
-                                }
-                            } else {
-                                echo '—';
-                            }
-                        ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
