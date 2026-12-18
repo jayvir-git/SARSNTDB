@@ -532,6 +532,11 @@ if (!use_fresh($con, $dbname) || !run_sql_file($con, $root . '/sql/leftover_read
     };
     list($code, $html) = $render('');
     expect($code === 0 && strpos($html, 'Choose one junction') !== false && strpos($html, 'name="NjPick"') !== false && strpos($html, 'Offset and overlap') === false, 'the served picker has no combined tables');
+    expect(strpos($html, 'lo-junction-table') !== false && strpos($html, 'max-height: 240px') !== false && strpos($html, '>Start<') !== false && strpos($html, '>End<') !== false && strpos($html, '>Tag<') !== false, 'the served picker uses a scrollable junction table');
+    expect(strpos($html, 'no tag') === false, 'the served picker does not use a no-tag placeholder');
+    $fetchedJunctions = leftover_fetch_junctions($con, 'right');
+    $coordReady = is_array($fetchedJunctions) && $fetchedJunctions !== [] && array_key_exists('nj_start', $fetchedJunctions[0]) && array_key_exists('nj_end', $fetchedJunctions[0]);
+    expect($coordReady, 'junction rows include catalog start and end when those columns exist');
     $pickerForm = $html;
     $pickerHasGroups = strpos($pickerForm, 'name="GroupsSet"') !== false;
     expect($pickerHasGroups === false, 'the first picker does not send a group indicator');
@@ -578,6 +583,24 @@ if (!use_fresh($con, $dbname) || !run_sql_file($con, $root . '/sql/leftover_read
     $direct = $render('NjPick=' . rawurlencode("200\tzz"));
     expect($direct[0] === 0 && strpos($direct[1], 'No groups are selected') === false && substr_count($direct[1], 'Download this table') === 5 && strpos($direct[1], 'No offset rows') !== false, 'a direct zero-only junction address keeps the default group and five downloads');
     $chosen = $render('NjPick=' . rawurlencode("100\tbb"));
+    expect($chosen[0] === 0 && strpos($chosen[1], 'id="LoSelectAll"') !== false && strpos($chosen[1], 'class="lo-checks"') !== false && strpos($chosen[1], 'Select all') !== false, 'the served groups box is scrollable and has Select all');
+    expect(strpos($chosen[1], 'Min groups for diagram') !== false && strpos($chosen[1], 'name="VizMinGroups"') !== false && strpos($chosen[1], 'name="VizMinTotal"') !== false, 'the served page keeps the diagram cutoffs on the form');
+    expect(strpos($chosen[1], '0 of') !== false && strpos($chosen[1], 'to 1') !== false, 'one selected group with the default diagram cutoffs reports the filtered pair count');
+    $shownViz = $render('NjPick=' . rawurlencode("100\tbb") . '&VizMinGroups=1&VizMinTotal=1');
+    expect($shownViz[0] === 0 && strpos($shownViz[1], '<svg') !== false && strpos($shownViz[1], 'repeat (4 nt)') !== false && strpos($shownViz[1], 'offset 10, overlap 2') !== false, 'lowering the diagram cutoffs draws the right-end arrows from table 1');
+    $plainMatrix = $render('csv=matrix&NjPick=' . rawurlencode("100\tbb"));
+    $cutMatrix = $render('csv=matrix&NjPick=' . rawurlencode("100\tbb") . '&VizMinGroups=9&VizMinTotal=9');
+    $plainHtml = $render('NjPick=' . rawurlencode("100\tbb") . '&VizMinGroups=9&VizMinTotal=9');
+    expect($plainMatrix[0] === 0 && $plainMatrix[1] === $cutMatrix[1] && strpos($plainHtml[1], 'Offset and overlap') !== false && substr_count($plainHtml[1], 'Download this table') === 5, 'diagram cutoffs do not change table 1, the other tables, or the downloads');
+    $csvSame = 0;
+    foreach (['matrix', 'offset', 'totals', 'counts', 'percents'] as $kind) {
+        $plainDoc = $render('csv=' . $kind . '&NjPick=' . rawurlencode("100\tbb"));
+        $cutDoc = $render('csv=' . $kind . '&NjPick=' . rawurlencode("100\tbb") . '&VizMinGroups=9&VizMinTotal=9');
+        if ($plainDoc[0] === 0 && $plainDoc[1] === $cutDoc[1] && strpos($plainDoc[1], 'leftovers-none') === false) {
+            $csvSame++;
+        }
+    }
+    expect($csvSame === 5, 'all five downloads stay the same when the diagram cutoffs change');
     $changeFields = [];
     if (preg_match('/<form\b[^>]*>(.*)<\/form>/is', $chosen[1], $chosenMatch)) {
         preg_match_all('/<input\b[^>]*>/i', $chosenMatch[1], $chosenTags);
@@ -618,6 +641,9 @@ if (!use_fresh($con, $dbname) || !run_sql_file($con, $root . '/sql/leftover_read
     tquery($con, "INSERT INTO leftover_file (nj_size, coord_tag, group_code, end_side, status, review_status, source_bytes, row_count, source_file) VALUES (150, '', 'Za', 'right', 'confirmed_zero', '', 0, 0, 'empty-tag')");
     $emptyTag = $render('NjPick=' . rawurlencode("150\t"));
     expect($emptyTag[0] === 0 && strpos($emptyTag[1], 'No groups are selected') === false && strpos($emptyTag[1], '150') !== false && substr_count($emptyTag[1], 'Download this table') === 5, 'a valid empty tag can be selected and still offers five downloads');
+    expect(strpos($emptyTag[1], 'no tag') === false, 'an empty tag is left blank in the junction table');
+    $zeroJunction = $render('NjPick=' . rawurlencode("200\tzz"));
+    expect($zeroJunction[0] === 0 && strpos($zeroJunction[1], '0 offset-overlap pairs before filtering') !== false, 'a confirmed-zero junction reports that no diagram pairs exist before filtering');
     tquery($con, "DELETE FROM leftover_file WHERE nj_size = 150");
     list($code, $html) = $render('NjSize=100&NjTag=aa&GroupsSet=1&Group%5B0%5D=Za&MergeDelta=1');
     expect(
@@ -717,6 +743,15 @@ if (!use_fresh($con, $dbname) || !run_sql_file($con, $root . '/sql/leftover_read
     $orphan = leftover_page_state($con, ['NjSize' => '100', 'NjTag' => 'aa', 'NjSet' => '1']);
     $orphanHtml = $render('NjSize=100&NjTag=aa&NjSet=1');
     expect(!empty($orphan['data_error']) && $orphanHtml[0] === 0 && strpos($orphanHtml[1], 'does not match') !== false && strpos($orphanHtml[1], 'No leftover rows are loaded') === false, 'orphaned details show the registry error before the empty state');
+    tquery($con, 'ALTER TABLE vcf_snv_nj_catalog DROP COLUMN nj_start, DROP COLUMN nj_end');
+    tquery($con, 'DELETE FROM leftover_detail');
+    tquery($con, 'DELETE FROM leftover_file');
+    tquery($con, "INSERT INTO leftover_file (nj_size, coord_tag, group_code, end_side, status, review_status, source_bytes, row_count, source_file) VALUES (100, 'aa', 'Pop', 'right', 'loaded', '', 8, 1, 'p')");
+    tquery($con, "INSERT INTO leftover_detail (nj_size, coord_tag, group_code, end_side, sample_name, read_seq, offset_nt, overlap_nt, beyond_nt, repeat_len, source_file) VALUES (100, 'aa', 'Pop', 'right', 'Pop-0', 'AAAA', 10, 2, 0, 4, 'p')");
+    $noCoord = leftover_fetch_junctions($con, 'right');
+    $noCoordHtml = $render('NjPick=' . rawurlencode("100\taa"));
+    expect(is_array($noCoord) && $noCoord !== [] && $noCoord[0]['nj_start'] === null && $noCoord[0]['nj_end'] === null, 'junction rows stay available when catalog start and end columns are absent');
+    expect($noCoordHtml[0] === 0 && strpos($noCoordHtml[1], 'lo-junction-table') !== false && strpos($noCoordHtml[1], '>-<') !== false && strpos($noCoordHtml[1], 'could not be read') === false, 'the junction table shows a hyphen when catalog coordinates are absent');
 }
 
 if (use_fresh($con, $dbname) && run_sql_file($con, $root . '/sql/leftover_read.sql')['ok']) {
@@ -1240,9 +1275,26 @@ $local = @file_get_contents('http://localhost/SARSNTDB/Leftovers.php');
 if ($local === false) {
     echo "SKIP localhost page\n";
 } else {
-    expect(strpos($local, 'Choose one junction') === false && strpos($local, 'name="NjPick"') === false, 'the current localhost page does not ask for a junction');
-    expect(substr_count($local, 'Download this table') === 5 && strpos($local, 'provisional') !== false, 'the current localhost page still has five downloads');
-    expect(strpos($local, 'Est') !== false && strpos($local, 'VA') !== false, 'the current localhost page still lists the loaded groups');
+    expect(strpos($local, 'Warning') === false && strpos($local, 'Fatal error') === false && strpos($local, 'Notice') === false, 'the current localhost page has no PHP warning');
+    expect(strpos($local, 'name="NjPick"') !== false && strpos($local, 'lo-junction-table') !== false && strpos($local, 'no tag') === false, 'the current localhost page lists junctions in a table without a no-tag placeholder');
+    $localPick = '';
+    if (preg_match('/name="NjPick" value="([^"]*)"/', $local, $localMatch)) {
+        $localPick = html_entity_decode($localMatch[1], ENT_QUOTES, 'UTF-8');
+    }
+    $pickedLocal = $localPick === '' ? false : @file_get_contents('http://localhost/SARSNTDB/Leftovers.php?NjPick=' . rawurlencode($localPick) . '&VizMinGroups=1&VizMinTotal=1');
+    expect($pickedLocal !== false && strpos($pickedLocal, 'id="LoSelectAll"') !== false && strpos($pickedLocal, 'class="lo-checks"') !== false, 'the current localhost page has a scrollable groups box and Select all');
+    expect($pickedLocal !== false && substr_count($pickedLocal, 'Download this table') === 5 && strpos($pickedLocal, 'provisional') !== false, 'the current localhost page still has five downloads');
+    expect($pickedLocal !== false && (strpos($pickedLocal, '<svg') !== false || strpos($pickedLocal, 'offset-overlap pairs') !== false), 'the current localhost page shows the right-end diagram or its empty note');
+    $localCsv = 0;
+    if ($pickedLocal !== false) {
+        foreach (['matrix', 'offset', 'totals', 'counts', 'percents'] as $kind) {
+            $doc = @file_get_contents('http://localhost/SARSNTDB/Leftovers.php?csv=' . $kind . '&NjPick=' . rawurlencode($localPick));
+            if ($doc !== false && strpos($doc, 'Warning') === false && strpos($doc, 'Fatal error') === false && strpos($doc, 'not available') === false) {
+                $localCsv++;
+            }
+        }
+    }
+    expect($localCsv === 5, 'the current localhost page still offers five clean downloads');
 }
 
 finish(0);

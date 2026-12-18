@@ -727,6 +727,66 @@ foreach ($storedScopes as $item) {
 }
 expect($keptScopes['aa'] === 1 && $keptScopes['bb'] === 1 && $storedScopes[0]['sample_name'] !== $storedScopes[1]['sample_name'], 'replacing one junction leaves the other junction sample in place');
 
+expect(leftover_coord_display(null) === '-' && leftover_coord_display('') === '-' && leftover_coord_display(12) === '12', 'a missing catalog coordinate is a hyphen');
+expect(leftover_viz_options([]) === ['min_groups' => 2, 'min_total' => 2], 'diagram cutoffs default to 2 and 2');
+expect(leftover_viz_options(['VizMinGroups' => '1', 'VizMinTotal' => '1']) === ['min_groups' => 1, 'min_total' => 1], 'diagram cutoffs can be lowered to 1');
+expect(leftover_viz_options(['VizMinGroups' => '0', 'VizMinTotal' => 'x']) === ['min_groups' => 2, 'min_total' => 2], 'invalid diagram cutoffs keep the defaults');
+
+$vizGroups = ['G', 'H', 'K'];
+$vizMatrixRows = leftover_counts([
+    row('G', 'S1', 4, 2, 0, 8),
+    row('G', 'S2', 4, 2, 0, 8),
+    row('H', 'S3', 4, 2, 0, 8),
+    row('G', 'S4', 6, 3, 0, 8),
+    row('K', 'S5', 9, 8, 1, 8),
+    row('H', 'S6', 9, 8, 1, 8),
+    row('G', 'S7', 9, 8, 1, 8),
+], $vizGroups);
+$defaultViz = leftover_viz_rows($vizMatrixRows['matrix'], $vizGroups, 2, 2);
+$defaultKeys = [];
+foreach ($defaultViz as $vizRow) {
+    $defaultKeys[] = $vizRow['offset'] . '/' . $vizRow['overlap'];
+}
+expect($defaultKeys === ['4/2', '9/8+'], 'default diagram cutoffs keep pairs in at least two groups with total at least 2');
+$lowerViz = leftover_viz_rows($vizMatrixRows['matrix'], $vizGroups, 1, 1);
+$lowerKeys = [];
+foreach ($lowerViz as $vizRow) {
+    $lowerKeys[] = $vizRow['offset'] . '/' . $vizRow['overlap'];
+}
+expect($lowerKeys === ['4/2', '6/3', '9/8+'], 'lowering both diagram cutoffs to 1 keeps every table 1 pair');
+$oneGroupViz = leftover_viz_rows($vizMatrixRows['matrix'], ['G'], 2, 2);
+expect($oneGroupViz === [], 'one selected group cannot meet a minimum of two groups');
+$oneGroupLower = leftover_viz_rows($vizMatrixRows['matrix'], ['G'], 1, 1);
+expect(count($oneGroupLower) === 3, 'one selected group can show pairs when both diagram cutoffs are 1');
+$zeroViz = leftover_viz_rows([], ['G', 'H'], 2, 2);
+expect($zeroViz === [], 'a confirmed-zero selection has no diagram pairs');
+$plainCounts = leftover_counts([
+    row('G', 'S1', 4, 2, 0, 8),
+    row('H', 'S3', 4, 2, 0, 8),
+], ['G', 'H']);
+$plainCsv = leftover_csv_document('matrix', ['G', 'H'], $plainCounts, ['rows' => [], 'unmatched' => []], leftover_page_options());
+$filteredCsv = leftover_csv_document('matrix', ['G', 'H'], $plainCounts, ['rows' => [], 'unmatched' => []], leftover_effective_options(['VizMinGroups' => '9', 'VizMinTotal' => '9']));
+expect($plainCsv === $filteredCsv && count($plainCounts['matrix']) === 1, 'diagram cutoffs do not change table 1 or its download');
+expect(leftover_repeat_len_from_rows([row('G', 'S1', 4, 2, 0, 8)]) === 8, 'repeat length comes from the loaded rows');
+expect(leftover_repeat_len_from_rows([]) === 0, 'a selection with no rows has no repeat length');
+
+$layoutRows = [
+    ['offset' => 10, 'overlap' => '3', 'total' => 4, 'group_hits' => 2, 'counts' => ['G' => 2, 'H' => 2]],
+    ['offset' => 6, 'overlap' => '8+', 'total' => 3, 'group_hits' => 2, 'counts' => ['G' => 1, 'H' => 2]],
+];
+$layout = leftover_viz_layout(8, $layoutRows, 10);
+expect((int) $layout['blue']['nt'] === 15 && (int) $layout['blue']['start'] === -23 && (int) $layout['blue']['end'] === -8, 'the blue arrow is the 15 nt placeholder immediately left of the repeat');
+expect((int) $layout['repeat']['nt'] === 8 && (int) $layout['repeat']['start'] === -8 && (int) $layout['repeat']['end'] === 0, 'the green repeat arrow runs from minus the repeat length to 0');
+expect(abs(($layout['blue']['px'] / 15) - 10) < 0.0001 && abs(($layout['repeat']['px'] / 8) - 10) < 0.0001, 'blue and green pixel widths stay proportional to nucleotide length');
+expect((int) $layout['rows'][0]['tail'] === 10 && (int) $layout['rows'][0]['tip'] === -3 && (int) $layout['rows'][0]['nt'] === 13, 'a normal red arrow runs from the offset to minus the overlap');
+expect((int) $layout['rows'][1]['tail'] === 6 && (int) $layout['rows'][1]['tip'] === -11 && !empty($layout['rows'][1]['beyond']), 'a beyond-repeat red arrow ends a short way past the left edge of the repeat');
+expect(abs(($layout['rows'][0]['px'] / 13) - 10) < 0.0001 && abs(($layout['rows'][1]['px'] / 17) - 10) < 0.0001, 'red arrow pixel widths stay proportional to nucleotide length');
+expect($layout['guides'] === [-8, 0], 'guide lines sit at the repeat start and the repeat end');
+$svg = leftover_viz_svg($layout, ['G', 'H']);
+expect(strpos($svg, '<svg') !== false && strpos($svg, 'repeat (8 nt)') !== false && strpos($svg, 'overlap 8+') !== false && strpos($svg, 'id="lo-arr-l" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z"') !== false, 'the diagram svg labels the repeat length, marks beyond-repeat arrows, and orients the red arrowhead left');
+expect(strpos(leftover_viz_empty_note(3, 0, 2, 2), '0 of 3') !== false && strpos(leftover_viz_empty_note(3, 0, 2, 2), 'to 1') !== false, 'an empty diagram reports how many pairs existed before filtering');
+expect(strpos(leftover_viz_empty_note(0, 0, 2, 2), '0 offset-overlap pairs before filtering') !== false, 'a confirmed-zero diagram reports that no pairs exist before filtering');
+
 if ($failed > 0) {
     echo $failed . " failed\n";
     exit(1);

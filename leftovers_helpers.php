@@ -1488,20 +1488,79 @@ if (!function_exists('leftover_junction_active')) {
     }
 }
 
+if (!function_exists('leftover_table_column_exists')) {
+    function leftover_table_column_exists(mysqli $con, $table, $column)
+    {
+        $stmt = $con->prepare(
+            'SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+        );
+        if (!$stmt) {
+            return false;
+        }
+        $name = leftover_sql_name($table);
+        $col = (string) $column;
+        if (!$stmt->bind_param('ss', $name, $col) || !$stmt->execute()) {
+            $stmt->close();
+
+            return false;
+        }
+        $res = $stmt->get_result();
+        $n = $res ? (int) $res->fetch_assoc()['n'] : 0;
+        if ($res) {
+            $res->free();
+        }
+        $stmt->close();
+
+        return $n > 0;
+    }
+}
+
+if (!function_exists('leftover_coord_display')) {
+    /**
+     * Catalog coordinates. A missing value is a hyphen, not a placeholder word.
+     *
+     * @param mixed $value
+     */
+    function leftover_coord_display($value)
+    {
+        if ($value === null || $value === '') {
+            return '-';
+        }
+
+        return (string) (int) $value;
+    }
+}
+
 if (!function_exists('leftover_fetch_junctions')) {
     /**
-     * Available junctions come from the file registry.
+     * Available junctions come from the file registry. Start and end are read
+     * from the catalog when those columns exist. Minimal synthetic tables that
+     * only define size and tag still load.
      *
-     * @return list<array{nj_size:int,coord_tag:string}>
+     * @return list<array{nj_size:int,coord_tag:string,nj_start:?int,nj_end:?int}>|null
      */
     function leftover_fetch_junctions(mysqli $con, $endSide)
     {
-        $stmt = $con->prepare(
-            leftover_qualify_sql('SELECT DISTINCT nj_size, coord_tag
+        $hasCatalog = leftover_named_table($con, 'vcf_snv_nj_catalog');
+        $hasCoords = $hasCatalog
+            && leftover_table_column_exists($con, 'vcf_snv_nj_catalog', 'nj_start')
+            && leftover_table_column_exists($con, 'vcf_snv_nj_catalog', 'nj_end');
+        if ($hasCoords) {
+            $sql = 'SELECT DISTINCT f.nj_size, f.coord_tag, c.nj_start, c.nj_end
+               FROM leftover_file f
+               LEFT JOIN vcf_snv_nj_catalog c
+                 ON c.nj_size = f.nj_size
+                AND c.coord_tag COLLATE utf8mb4_bin = f.coord_tag COLLATE utf8mb4_bin
+              WHERE f.end_side COLLATE utf8mb4_bin = ?
+              ORDER BY f.nj_size, f.coord_tag';
+        } else {
+            $sql = 'SELECT DISTINCT nj_size, coord_tag
                FROM leftover_file
               WHERE end_side COLLATE utf8mb4_bin = ?
-              ORDER BY nj_size, coord_tag')
-        );
+              ORDER BY nj_size, coord_tag';
+        }
+        $stmt = $con->prepare(leftover_qualify_sql($sql));
         if (!$stmt) {
             return null;
         }
@@ -1519,9 +1578,17 @@ if (!function_exists('leftover_fetch_junctions')) {
         $out = [];
         if ($res) {
             while ($row = $res->fetch_assoc()) {
+                $start = null;
+                $end = null;
+                if ($hasCoords) {
+                    $start = array_key_exists('nj_start', $row) && $row['nj_start'] !== null ? (int) $row['nj_start'] : null;
+                    $end = array_key_exists('nj_end', $row) && $row['nj_end'] !== null ? (int) $row['nj_end'] : null;
+                }
                 $out[] = [
                     'nj_size' => (int) $row['nj_size'],
                     'coord_tag' => (string) $row['coord_tag'],
+                    'nj_start' => $start,
+                    'nj_end' => $end,
                 ];
             }
         }
@@ -1823,6 +1890,365 @@ if (!function_exists('leftover_registry_problem')) {
         }
 
         return null;
+    }
+}
+
+if (!function_exists('leftover_viz_int')) {
+    /**
+     * Diagram cutoffs are integers of at least 1. Anything else uses the default.
+     *
+     * @param array<string,mixed> $query
+     */
+    function leftover_viz_int(array $query, $name, $default = 2)
+    {
+        $default = (int) $default;
+        if ($default < 1) {
+            $default = 2;
+        }
+        if (!isset($query[$name])) {
+            return $default;
+        }
+        $raw = $query[$name];
+        if (is_array($raw)) {
+            $raw = end($raw);
+        }
+        $raw = trim((string) $raw);
+        if (!preg_match('/^\d+$/', $raw)) {
+            return $default;
+        }
+        $n = (int) $raw;
+
+        return $n >= 1 ? $n : $default;
+    }
+}
+
+if (!function_exists('leftover_viz_options')) {
+    /**
+     * Diagram-only cutoffs. They never change tables 1-5 or the CSV downloads.
+     *
+     * @param array<string,mixed> $query
+     * @return array{min_groups:int,min_total:int}
+     */
+    function leftover_viz_options(array $query)
+    {
+        return [
+            'min_groups' => leftover_viz_int($query, 'VizMinGroups', 2),
+            'min_total' => leftover_viz_int($query, 'VizMinTotal', 2),
+        ];
+    }
+}
+
+if (!function_exists('leftover_repeat_len_from_rows')) {
+    /**
+     * Repeat length comes from the loaded rows. It is never hard-coded.
+     *
+     * @param list<array<string,mixed>> $rows
+     */
+    function leftover_repeat_len_from_rows(array $rows)
+    {
+        foreach ($rows as $row) {
+            $n = isset($row['repeat_len']) ? (int) $row['repeat_len'] : 0;
+            if ($n > 0) {
+                return $n;
+            }
+        }
+
+        return 0;
+    }
+}
+
+if (!function_exists('leftover_viz_pair_stats')) {
+    /**
+     * @param array<string,mixed> $row
+     * @param list<string> $groupCodes
+     * @return array{hits:int,total:int}
+     */
+    function leftover_viz_pair_stats(array $row, array $groupCodes)
+    {
+        $hits = 0;
+        $total = 0;
+        foreach ($groupCodes as $code) {
+            $n = isset($row['counts'][$code]) ? (int) $row['counts'][$code] : 0;
+            $total += $n;
+            if ($n > 0) {
+                $hits++;
+            }
+        }
+
+        return ['hits' => $hits, 'total' => $total];
+    }
+}
+
+if (!function_exists('leftover_viz_rows')) {
+    /**
+     * Table 1 pairs that meet both diagram cutoffs, in table 1 order.
+     *
+     * @param list<array<string,mixed>> $matrix
+     * @param list<string> $groupCodes
+     * @return list<array<string,mixed>>
+     */
+    function leftover_viz_rows(array $matrix, array $groupCodes, $minGroups, $minTotal)
+    {
+        $minGroups = (int) $minGroups;
+        $minTotal = (int) $minTotal;
+        if ($minGroups < 1) {
+            $minGroups = 1;
+        }
+        if ($minTotal < 1) {
+            $minTotal = 1;
+        }
+        $out = [];
+        foreach ($matrix as $row) {
+            $stats = leftover_viz_pair_stats($row, $groupCodes);
+            if ($stats['hits'] >= $minGroups && $stats['total'] >= $minTotal) {
+                $row['group_hits'] = $stats['hits'];
+                $row['total'] = $stats['total'];
+                $out[] = $row;
+            }
+        }
+
+        return $out;
+    }
+}
+
+if (!function_exists('leftover_viz_overlap_tip')) {
+    /**
+     * Exact overlap ends at -overlap. A beyond-repeat label ends a short way
+     * past the left edge of the repeat so the arrow is visibly longer without
+     * inventing a nucleotide length.
+     *
+     * @return array{tip:int,beyond:bool}
+     */
+    function leftover_viz_overlap_tip($overlapLabel, $repeatLen)
+    {
+        $repeatLen = (int) $repeatLen;
+        $label = (string) $overlapLabel;
+        $beyond = $label !== '' && substr($label, -1) === '+';
+        if ($beyond) {
+            return ['tip' => -($repeatLen + 3), 'beyond' => true];
+        }
+        $overlap = (int) $label;
+        if ($overlap < 0) {
+            $overlap = 0;
+        }
+
+        return ['tip' => -$overlap, 'beyond' => false];
+    }
+}
+
+if (!function_exists('leftover_viz_layout')) {
+    /**
+     * Nucleotide axis: 0 is the right edge of the repeat. Lengths stay to scale
+     * (D-11). The blue placeholder is 15 nt. Beyond-repeat arrows extend 3 nt
+     * past the left edge of the repeat.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @return array<string,mixed>
+     */
+    function leftover_viz_layout($repeatLen, array $rows, $pxPerNt = 8)
+    {
+        $repeatLen = (int) $repeatLen;
+        $pxPerNt = (float) $pxPerNt;
+        if ($pxPerNt <= 0) {
+            $pxPerNt = 8.0;
+        }
+        $blueNt = 15;
+        $beyondExtra = 3;
+        $pad = 16.0;
+        $axisMin = -($repeatLen + $blueNt);
+        $axisMax = 0;
+        foreach ($rows as $row) {
+            $offset = isset($row['offset']) ? (int) $row['offset'] : 0;
+            if ($offset > $axisMax) {
+                $axisMax = $offset;
+            }
+        }
+        $xOf = function ($nt) use ($axisMin, $pxPerNt, $pad) {
+            return $pad + (((float) $nt - (float) $axisMin) * $pxPerNt);
+        };
+        $blueStart = -($repeatLen + $blueNt);
+        $blueEnd = -$repeatLen;
+        $repeatStart = -$repeatLen;
+        $repeatEnd = 0;
+        $laid = [];
+        foreach ($rows as $row) {
+            $offset = isset($row['offset']) ? (int) $row['offset'] : 0;
+            $overlap = isset($row['overlap']) ? (string) $row['overlap'] : '0';
+            $tipInfo = leftover_viz_overlap_tip($overlap, $repeatLen);
+            $tail = $offset;
+            $tip = (int) $tipInfo['tip'];
+            $nt = abs($tail - $tip);
+            $laid[] = [
+                'offset' => $offset,
+                'overlap' => $overlap,
+                'tail' => $tail,
+                'tip' => $tip,
+                'nt' => $nt,
+                'px' => $nt * $pxPerNt,
+                'beyond' => !empty($tipInfo['beyond']),
+                'tail_x' => $xOf($tail),
+                'tip_x' => $xOf($tip),
+                'total' => isset($row['total']) ? (int) $row['total'] : 0,
+                'group_hits' => isset($row['group_hits']) ? (int) $row['group_hits'] : 0,
+                'counts' => isset($row['counts']) && is_array($row['counts']) ? $row['counts'] : [],
+            ];
+        }
+        $width = $xOf($axisMax) + $pad + 280.0;
+        $rowH = 22.0;
+        $height = 78.0 + (count($laid) * $rowH) + 28.0;
+
+        return [
+            'repeat_len' => $repeatLen,
+            'px_per_nt' => $pxPerNt,
+            'blue_nt' => $blueNt,
+            'beyond_extra_nt' => $beyondExtra,
+            'axis_min' => $axisMin,
+            'axis_max' => $axisMax,
+            'pad' => $pad,
+            'width' => $width,
+            'height' => $height,
+            'blue' => [
+                'start' => $blueStart,
+                'end' => $blueEnd,
+                'nt' => $blueNt,
+                'px' => $blueNt * $pxPerNt,
+                'start_x' => $xOf($blueStart),
+                'end_x' => $xOf($blueEnd),
+            ],
+            'repeat' => [
+                'start' => $repeatStart,
+                'end' => $repeatEnd,
+                'nt' => $repeatLen,
+                'px' => $repeatLen * $pxPerNt,
+                'start_x' => $xOf($repeatStart),
+                'end_x' => $xOf($repeatEnd),
+            ],
+            'guides' => [$repeatStart, $repeatEnd],
+            'rows' => $laid,
+        ];
+    }
+}
+
+if (!function_exists('leftover_viz_tick_step')) {
+    function leftover_viz_tick_step($span)
+    {
+        $span = (int) $span;
+        if ($span <= 20) {
+            return 1;
+        }
+        if ($span <= 40) {
+            return 2;
+        }
+        if ($span <= 80) {
+            return 5;
+        }
+
+        return 10;
+    }
+}
+
+if (!function_exists('leftover_viz_svg')) {
+    /**
+     * Inline SVG for the right-end leftover arrows. Gray flanking arrows from
+     * the source figure are omitted.
+     *
+     * @param array<string,mixed> $layout
+     * @param list<string> $groupCodes
+     */
+    function leftover_viz_svg(array $layout, array $groupCodes)
+    {
+        $w = (float) $layout['width'];
+        $h = (float) $layout['height'];
+        $repeatLen = (int) $layout['repeat_len'];
+        $axisMin = (int) $layout['axis_min'];
+        $axisMax = (int) $layout['axis_max'];
+        $px = (float) $layout['px_per_nt'];
+        $pad = (float) $layout['pad'];
+        $xOf = function ($nt) use ($axisMin, $px, $pad) {
+            return $pad + (((float) $nt - (float) $axisMin) * $px);
+        };
+        $html = '<svg xmlns="http://www.w3.org/2000/svg" width="' . htmlspecialchars((string) (int) ceil($w), ENT_QUOTES, 'UTF-8')
+            . '" height="' . htmlspecialchars((string) (int) ceil($h), ENT_QUOTES, 'UTF-8')
+            . '" viewBox="0 0 ' . htmlspecialchars((string) $w, ENT_QUOTES, 'UTF-8') . ' ' . htmlspecialchars((string) $h, ENT_QUOTES, 'UTF-8')
+            . '" role="img" aria-label="Right-end leftover arrows">';
+        $html .= '<defs>';
+        $html .= '<marker id="lo-arr-r" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z" fill="#1a6bb5"/></marker>';
+        $html .= '<marker id="lo-arr-g" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z" fill="#2e8b2e"/></marker>';
+        $html .= '<marker id="lo-arr-l" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z" fill="#c0392b"/></marker>';
+        $html .= '</defs>';
+        foreach ($layout['guides'] as $guide) {
+            $gx = $xOf($guide);
+            $html .= '<line x1="' . $gx . '" y1="8" x2="' . $gx . '" y2="' . ($h - 24) . '" stroke="#bbb" stroke-dasharray="3,3" />';
+        }
+        $yRef = 28.0;
+        $blue = $layout['blue'];
+        $repeat = $layout['repeat'];
+        $html .= '<line x1="' . $blue['start_x'] . '" y1="' . $yRef . '" x2="' . $blue['end_x'] . '" y2="' . $yRef
+            . '" stroke="#1a6bb5" stroke-width="4" marker-end="url(#lo-arr-r)" />';
+        $html .= '<text x="' . ($blue['end_x'] - 8.0) . '" y="16" text-anchor="end" font-size="11" fill="#1a6bb5">read (+)</text>';
+        $html .= '<line x1="' . $repeat['start_x'] . '" y1="' . $yRef . '" x2="' . $repeat['end_x'] . '" y2="' . $yRef
+            . '" stroke="#2e8b2e" stroke-width="4" marker-end="url(#lo-arr-g)" />';
+        $repeatTextX = $repeatLen >= 8 ? (($repeat['start_x'] + $repeat['end_x']) / 2) : ($repeat['start_x'] + 2.0);
+        $repeatAnchor = $repeatLen >= 8 ? 'middle' : 'start';
+        $html .= '<text x="' . $repeatTextX . '" y="16" text-anchor="' . $repeatAnchor . '" font-size="11" fill="#2e8b2e">repeat ('
+            . $repeatLen . ' nt)</text>';
+        $y = 56.0;
+        foreach ($layout['rows'] as $row) {
+            $tipX = (float) $row['tip_x'];
+            $tailX = (float) $row['tail_x'];
+            $dash = !empty($row['beyond']) ? ' stroke-dasharray="5,3"' : '';
+            $groupWord = ((int) $row['group_hits'] === 1) ? 'group' : 'groups';
+            $label = 'offset ' . (int) $row['offset'] . ', overlap ' . (string) $row['overlap']
+                . ' (' . (int) $row['total'] . ' across ' . (int) $row['group_hits'] . ' ' . $groupWord . ')';
+            $tips = [];
+            foreach ($groupCodes as $code) {
+                $n = isset($row['counts'][$code]) ? (int) $row['counts'][$code] : 0;
+                $tips[] = leftover_group_short($code) . ' ' . $n;
+            }
+            $title = $label . '. ' . implode(', ', $tips);
+            $labelX = $xOf($axisMax) + 12.0;
+            $html .= '<g><title>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</title>';
+            $html .= '<line x1="' . $tailX . '" y1="' . $y . '" x2="' . $tipX . '" y2="' . $y
+                . '" stroke="#c0392b" stroke-width="3" marker-end="url(#lo-arr-l)"' . $dash . ' />';
+            $html .= '<text x="' . $labelX . '" y="' . ($y + 4) . '" font-size="11" fill="#333">'
+                . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</text></g>';
+            $y += 22.0;
+        }
+        $axisY = $h - 16.0;
+        $html .= '<line x1="' . $xOf($axisMin) . '" y1="' . $axisY . '" x2="' . $xOf($axisMax) . '" y2="' . $axisY . '" stroke="#333" />';
+        $step = leftover_viz_tick_step($axisMax - $axisMin);
+        $tick = $axisMin;
+        if ($step > 1) {
+            $tick = (int) (ceil($axisMin / $step) * $step);
+        }
+        for ($nt = $tick; $nt <= $axisMax; $nt += $step) {
+            $tx = $xOf($nt);
+            $html .= '<line x1="' . $tx . '" y1="' . $axisY . '" x2="' . $tx . '" y2="' . ($axisY + 4) . '" stroke="#333" />';
+            $html .= '<text x="' . $tx . '" y="' . ($axisY + 14) . '" text-anchor="middle" font-size="10" fill="#333">' . (int) $nt . '</text>';
+        }
+        $html .= '</svg>';
+
+        return $html;
+    }
+}
+
+if (!function_exists('leftover_viz_empty_note')) {
+    function leftover_viz_empty_note($before, $after, $minGroups, $minTotal)
+    {
+        $before = (int) $before;
+        $after = (int) $after;
+        $minGroups = (int) $minGroups;
+        $minTotal = (int) $minTotal;
+        if ($after > 0) {
+            return '';
+        }
+        if ($before < 1) {
+            return 'There are 0 offset-overlap pairs before filtering. Lower Min groups for diagram and Min total combinations for diagram to 1 to show rarer pairs.';
+        }
+
+        return 'The diagram shows 0 of ' . $before . ' offset-overlap pairs after the current cutoffs'
+            . ' (min groups ' . $minGroups . ', min total ' . $minTotal . ').'
+            . ' Lower Min groups for diagram and Min total combinations for diagram to 1 to show rarer pairs.';
     }
 }
 

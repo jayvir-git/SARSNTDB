@@ -11,6 +11,7 @@ require_once __DIR__ . '/leftovers_helpers.php';
 
 $endSide = 'right';
 $options = leftover_effective_options($_GET);
+$vizOptions = leftover_viz_options($_GET);
 $dbError = null;
 $allRows = [];
 $available = [];
@@ -197,7 +198,14 @@ function leftover_page_pair_table(array $groupCodes, array $rows, $mode)
         tr.darkheader th { background: #333; color: #fff; text-align: center; }
         .lo-page td { text-align: right; }
         .lo-page td.lo-label, .lo-page th.lo-label { text-align: left; }
-        .lo-groups label { display: inline-block; margin: 0 16px 6px 0; font-weight: normal; }
+        .lo-junction-wrap { max-height: 240px; overflow: auto; max-width: 520px; border: 1px solid #ccc; }
+        .lo-junction-table { margin: 0; }
+        .lo-junction-table th, .lo-junction-table td { text-align: left; }
+        .lo-junction-row { cursor: pointer; }
+        .lo-junction-current td { background-color: #cfe8ff; }
+        .lo-checks { max-height: 220px; overflow: auto; border: 1px solid #ccc; padding: 6px 8px; max-width: 420px; }
+        .lo-checks label { display: block; font-weight: normal; margin: 0 0 2px 0; }
+        .lo-viz-wrap { max-height: 420px; overflow: auto; border: 1px solid #ccc; padding: 6px; background: #fff; }
     </style>
 </head>
 <body>
@@ -246,31 +254,56 @@ function leftover_page_pair_table(array $groupCodes, array $rows, $mode)
                 <?php if ($mode === 'junction') : ?>
                     <div class="lo-groups">
                         <div style="font-weight:bold; margin-bottom:4px;">Junction</div>
+                        <div class="lo-junction-wrap">
+                            <table class="table table-bordered table-condensed lo-junction-table">
+                                <thead>
+                                    <tr class="darkheader">
+                                        <th></th>
+                                        <th>Size</th>
+                                        <th>Start</th>
+                                        <th>End</th>
+                                        <th>Tag</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
                         <?php foreach ($junctions as $item) : ?>
                             <?php
                             $pick = (int) $item['nj_size'] . "\t" . (string) $item['coord_tag'];
                             $checked = $junction !== null
                                 && (int) $junction['nj_size'] === (int) $item['nj_size']
                                 && (string) $junction['coord_tag'] === (string) $item['coord_tag'];
-                            $tagLabel = (string) $item['coord_tag'] === '' ? 'no tag' : (string) $item['coord_tag'];
+                            $tagText = (string) $item['coord_tag'];
+                            $startVal = array_key_exists('nj_start', $item) ? $item['nj_start'] : null;
+                            $endVal = array_key_exists('nj_end', $item) ? $item['nj_end'] : null;
                             ?>
-                            <label>
-                                <input type="radio" name="NjPick" value="<?php echo htmlspecialchars($pick, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $checked ? ' checked' : ''; ?> />
-                                <?php echo (int) $item['nj_size'] . ' ' . htmlspecialchars($tagLabel, ENT_QUOTES, 'UTF-8'); ?>
-                            </label>
+                                    <tr class="lo-junction-row<?php echo $checked ? ' lo-junction-current' : ''; ?>">
+                                        <td>
+                                            <input type="radio" name="NjPick" value="<?php echo htmlspecialchars($pick, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $checked ? ' checked' : ''; ?> />
+                                        </td>
+                                        <td><?php echo (int) $item['nj_size']; ?></td>
+                                        <td><?php echo htmlspecialchars(leftover_coord_display($startVal), ENT_QUOTES, 'UTF-8'); ?></td>
+                                        <td><?php echo htmlspecialchars(leftover_coord_display($endVal), ENT_QUOTES, 'UTF-8'); ?></td>
+                                        <td><?php echo $tagText !== '' ? htmlspecialchars($tagText, ENT_QUOTES, 'UTF-8') : ''; ?></td>
+                                    </tr>
                         <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 <?php endif; ?>
                 <?php if ($junction !== null || $mode === 'legacy') : ?>
                 <div class="lo-groups">
                     <div style="font-weight:bold; margin-bottom:4px;">Groups</div>
+                    <label><input type="checkbox" id="LoSelectAll" /> Select all</label>
+                    <div class="lo-checks" id="LoGroup">
                     <?php foreach ($available as $code) : ?>
                         <label>
                             <input type="checkbox" name="Group[]" value="<?php echo htmlspecialchars($code, ENT_QUOTES, 'UTF-8'); ?>"<?php echo in_array($code, $groups, true) ? ' checked' : ''; ?> />
                             <?php echo htmlspecialchars(leftover_group_short($code), ENT_QUOTES, 'UTF-8'); ?>
                         </label>
                     <?php endforeach; ?>
-                    <p class="text-muted" style="font-size:12px; margin:4px 0 0 0;">The first visit selects the loaded groups from Est, NJ, S Afr, and VA. If none of those are loaded, every loaded group is selected. The choice applies to all five tables and their downloads.</p>
+                    </div>
+                    <p class="text-muted" style="font-size:12px; margin:4px 0 0 0;">The first visit selects the loaded groups from Est, NJ, S Afr, and VA. If none of those are loaded, every loaded group is selected. The choice applies to all five tables and their downloads. Select all checks or clears the list.</p>
                 </div>
                 <div style="margin-top:10px;">
                     <label for="MinSamples">Min # samples</label>
@@ -301,6 +334,18 @@ function leftover_page_pair_table(array $groupCodes, array $rows, $mode)
                     <p class="text-muted" style="font-size:12px; margin:0;">Omicron names that meet the minimum, except BA.1, become one Omicron column. BA.1 stays separate. The other subtype columns are removed.</p>
                 </div>
                 <p class="text-muted" style="font-size:12px;">When a merge is on and every subtype of that family is below the minimum, the merged cell stays -1 in both tables. Those subtypes are not added together. This -1 is provisional until it is reviewed. Turn the merge off and use Show counts below the minimum, or lower the minimum, to see them.</p>
+                <?php if (($junction !== null || $mode === 'legacy') && $groups !== []) : ?>
+                <div style="margin-top:10px;">
+                    <label for="VizMinGroups">Min groups for diagram</label>
+                    <input id="VizMinGroups" name="VizMinGroups" type="number" class="form-control" min="1" step="1" value="<?php echo (int) $vizOptions['min_groups']; ?>" style="max-width:120px;" />
+                    <p class="text-muted" style="font-size:12px; margin:4px 0 0 0;">Default 2. An offset-overlap pair is drawn only when it has a count above 0 in at least this many of the selected groups. This cutoff changes only the diagram.</p>
+                </div>
+                <div style="margin-top:10px;">
+                    <label for="VizMinTotal">Min total combinations for diagram</label>
+                    <input id="VizMinTotal" name="VizMinTotal" type="number" class="form-control" min="1" step="1" value="<?php echo (int) $vizOptions['min_total']; ?>" style="max-width:120px;" />
+                    <p class="text-muted" style="font-size:12px; margin:4px 0 0 0;">Default 2. An offset-overlap pair is drawn only when its combination count across the selected groups is at least this value. This cutoff changes only the diagram.</p>
+                </div>
+                <?php endif; ?>
                 <?php endif; ?>
                 <button type="submit" class="btn btn-primary">Submit</button>
             </form>
@@ -310,6 +355,22 @@ function leftover_page_pair_table(array $groupCodes, array $rows, $mode)
             <?php elseif ($groups === []) : ?>
                 <div class="alert alert-info">No groups are selected. Choose at least one group and submit.</div>
             <?php else : ?>
+            <?php
+            $vizRepeat = leftover_repeat_len_from_rows($allRows);
+            $vizBefore = count($counts['matrix']);
+            $vizRows = leftover_viz_rows($counts['matrix'], $groups, $vizOptions['min_groups'], $vizOptions['min_total']);
+            $vizNote = leftover_viz_empty_note($vizBefore, count($vizRows), $vizOptions['min_groups'], $vizOptions['min_total']);
+            ?>
+            <h4 style="margin-top:18px;">Right-end leftover arrows</h4>
+            <p class="lo-note text-muted">Blue is a 15 nt placeholder for the plus-strand read before the repeat. Green is the repeat, to scale. Each red arrow is one offset-overlap pair from table 1: it starts at the offset to the right of the repeat and reaches back into the repeat. Overlap past the repeat is drawn dashed a short way past the left edge of the repeat.<?php if (count($vizRows) > 0) : ?> Showing <?php echo count($vizRows); ?> of <?php echo (int) $vizBefore; ?> offset-overlap pairs.<?php endif; ?></p>
+            <?php if ($vizRepeat > 0) : ?>
+                <?php $vizLayout = leftover_viz_layout($vizRepeat, $vizRows); ?>
+                <div class="lo-viz-wrap"><?php echo leftover_viz_svg($vizLayout, $groups); ?></div>
+            <?php endif; ?>
+            <?php if ($vizNote !== '') : ?>
+                <p class="lo-note"><?php echo htmlspecialchars($vizNote, ENT_QUOTES, 'UTF-8'); ?></p>
+            <?php endif; ?>
+
             <?php if (!empty($counts['conflicts'])) : ?>
                 <div class="alert alert-warning">
                     <?php echo (int) $counts['conflicts']; ?>
@@ -406,5 +467,47 @@ function leftover_page_pair_table(array $groupCodes, array $rows, $mode)
         <?php endif; ?>
     </div>
 </div>
+<script>
+(function () {
+    var rows = document.querySelectorAll('.lo-junction-row');
+    for (var i = 0; i < rows.length; i++) {
+        rows[i].addEventListener('click', function (ev) {
+            if (ev.target && ev.target.tagName === 'INPUT') {
+                return;
+            }
+            var radio = this.querySelector('input[type="radio"]');
+            if (radio) {
+                radio.checked = true;
+            }
+        });
+    }
+    var all = document.getElementById('LoSelectAll');
+    var box = document.getElementById('LoGroup');
+    if (!all || !box) {
+        return;
+    }
+    var ones = box.querySelectorAll('input[type="checkbox"][name="Group[]"]');
+    function syncAll() {
+        var n = 0;
+        for (var j = 0; j < ones.length; j++) {
+            if (ones[j].checked) {
+                n++;
+            }
+        }
+        all.checked = ones.length > 0 && n === ones.length;
+        all.indeterminate = n > 0 && n < ones.length;
+    }
+    all.addEventListener('change', function () {
+        for (var j = 0; j < ones.length; j++) {
+            ones[j].checked = all.checked;
+        }
+        all.indeterminate = false;
+    });
+    for (var j = 0; j < ones.length; j++) {
+        ones[j].addEventListener('change', syncAll);
+    }
+    syncAll();
+})();
+</script>
 </body>
 </html>
