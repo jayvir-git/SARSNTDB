@@ -1,3 +1,6 @@
+# Leftover-read rows are unpublished. The create/drop scripts stay tracked.
+sql/leftover_read_rows.sql
+
 # Secrets and local MySQL config
 connection.php
 test/connection.php

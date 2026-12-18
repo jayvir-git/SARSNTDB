@@ -60,7 +60,7 @@
                     
                     <li class="dropdown
                         <?php 
-                            if(basename($_SERVER['PHP_SELF'])=="GenomeSearch.php" || basename($_SERVER['PHP_SELF'])=="MutationsSearch.php" || basename($_SERVER['PHP_SELF'])=="PangoMarkers.php" || basename($_SERVER['PHP_SELF'])=="TwoSegmentStructures.php" || basename($_SERVER['PHP_SELF'])=="RepeatCsvTwoSegment.php" || basename($_SERVER['PHP_SELF'])=="JunctionGroupQuery.php")
+                            if(basename($_SERVER['PHP_SELF'])=="GenomeSearch.php" || basename($_SERVER['PHP_SELF'])=="MutationsSearch.php" || basename($_SERVER['PHP_SELF'])=="PangoMarkers.php" || basename($_SERVER['PHP_SELF'])=="TwoSegmentStructures.php" || basename($_SERVER['PHP_SELF'])=="RepeatCsvTwoSegment.php" || basename($_SERVER['PHP_SELF'])=="JunctionGroupQuery.php" || basename($_SERVER['PHP_SELF'])=="Leftovers.php")
                             { echo "active"; } 
                             else { echo ""; } 
                         ?>
@@ -75,6 +75,7 @@
                           <li><a href="motifvisualizer.php"> Repeats </a></li>
                           <li><a href="TwoSegmentStructures.php"> 2-segment (sgRNA) </a></li>
                           <li><a href="JunctionGroupQuery.php"> Junction groups </a></li>
+                          <li><a href="Leftovers.php"> Leftovers </a></li>
                           <?php /* CSV repeats vs 2-segment (RepeatCsvTwoSegment.php) hidden, not deleted: Jim 2026-11-11 2:43 PM, D-94. */ ?>
                         </ul>
                     </li>
